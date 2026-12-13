@@ -1,0 +1,15 @@
+{
+  "project": "ROADGUARD-AI",
+  "title": "Klasifikasi Kerusakan Jalan Sulawesi Tenggara melalui Komparasi MobileNetV2–Support Vector Machine serta Optimasi Rute Inspeksi Berbasis A-Star",
+  "image_size": 224,
+  "class_names": [
+    "alligator cracking",
+    "lateral cracking",
+    "longitudinal cracking",
+    "pothole"
+  ],
+  "crop_context_scale": 1.35,
+  "split_unit": "source_image_before_cropping",
+  "compute_mode": "CPU-only",
+  "seed": 42
+}
