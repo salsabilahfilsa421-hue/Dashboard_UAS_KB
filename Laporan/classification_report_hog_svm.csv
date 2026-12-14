@@ -1,0 +1,5 @@
+kelas,precision,recall,f1,support
+alligator cracking,0.3519,0.3403,0.3460,335
+lateral cracking,0.7221,0.6937,0.7076,457
+longitudinal cracking,0.7166,0.7511,0.7334,707
+pothole,0.7698,0.7656,0.7677,900

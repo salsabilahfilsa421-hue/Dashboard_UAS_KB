@@ -1,0 +1,3 @@
+algorithm,distance_km,median_time_seconds
+A-Star,6.190454,0.001907
+Dijkstra,6.190454,0.004994
