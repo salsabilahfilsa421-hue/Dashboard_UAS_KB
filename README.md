@@ -1,4 +1,4 @@
-# Dashboard_UAS_KB
+# ROADGUARD-AI: Klasifikasi Kerusakan Jalan dan Optimasi Rute Inspeksi
 
 Klasifikasi Kerusakan Infrastruktur Jalan Sulawesi Tenggara melalui Komparasi MobileNetV2 dan Support Vector Machine serta Optimasi Rute Inspeksi A-Star.
 
@@ -43,10 +43,18 @@ streamlit run app.py
 app.py                 aplikasi Streamlit
 models/                mobilenetv2_final.keras, hog_svm_final.joblib
 astar/                 kendari_road_network.graphml
+Data/                  SUMBER_DATA.md
+dokumen/               bahan_paper.md
+laporan/               tabel, confusion matrix, A-Star vs Dijkstra
 class_names.json
 experiment_config.json
 requirements.txt
 ```
+
+## Dokumen
+- [Laporan hasil evaluasi](laporan/README.md)
+- [Sumber dan metadata data](Data/SUMBER_DATA.md)
+- [Bahan paper](dokumen/bahan_paper.md)
 
 ## Keterbatasan
 - MobileNetV2 hanya dilatih 5 epoch dengan backbone beku.
@@ -55,3 +63,4 @@ requirements.txt
 - Data inspeksi di Streamlit Community Cloud bersifat sementara.
 
 Hasil model hanya pendukung keputusan; prioritas perbaikan ditentukan petugas.
+
