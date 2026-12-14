@@ -62,5 +62,6 @@ requirements.txt
 - Urutan kunjungan memakai nearest neighbor, sehingga belum tentu terpendek secara keseluruhan.
 - Data inspeksi di Streamlit Community Cloud bersifat sementara.
 
-Hasil model hanya pendukung keputusan; prioritas perbaikan ditentukan petugas.
+#Link Dashboard
+https://dashboardkerusakanjalansulawesitenggara.streamlit.app/
 
