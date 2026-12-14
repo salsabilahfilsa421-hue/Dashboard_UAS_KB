@@ -332,6 +332,3 @@ Notebook eksperimen dijalankan di Google Colab dari atas ke bawah (seed 42, CPU-
 - Kantor. (2023). *Road Damage Indonesia* (versi 2) [Dataset]. Roboflow Universe. https://universe.roboflow.com/kantor-uskvs/road-damage-indonesia/dataset/2
 - Muhamad, N. (2025, 7 Desember). Sebaran jalan kabupaten/kota RI yang rusak berat pada 2024. *Databoks Katadata*.
 - Republik Indonesia. (2022). *Undang-Undang Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi.*
-
-Dashboard : 
-https://dashboardkerusakanjalansulawesitenggara.streamlit.app/
