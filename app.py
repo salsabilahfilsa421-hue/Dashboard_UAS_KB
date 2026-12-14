@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import sqlite3
 from datetime import datetime
@@ -16,8 +17,6 @@ from skimage.color import rgb2gray
 from skimage.feature import hog
 from streamlit_cropper import st_cropper
 from streamlit_folium import st_folium
-
-import integrasi as ig
 
 # ---------------------------------------------------------------------
 # APP CONFIGURATION
@@ -39,10 +38,12 @@ DATABASE_PATH = DATA_DIR / "road_damage.db"
 
 APP_NAME = "ROAD DAMAGE INTELLIGENCE"
 APP_SUBTITLE = "AI-powered road condition analysis"
-# Satu warna untuk tiap jenis kerusakan (lihat integrasi.py):
-# merah = lubang, kuning = retak kulit buaya, hijau = retak memanjang,
-# ungu = retak melintang.
-CLASS_COLORS = {name: ig.class_color(name) for name in ig.CLASS_SEVERITY}
+CLASS_COLORS = {
+    "alligator cracking": "#F97316",
+    "lateral cracking": "#EAB308",
+    "longitudinal cracking": "#0EA5E9",
+    "pothole": "#EF4444",
+}
 CLASS_LABELS = {
     "alligator cracking": "Alligator cracking",
     "lateral cracking": "Lateral cracking",
@@ -375,10 +376,16 @@ def predict_image(rgb_image: np.ndarray, mobile_model, svm_model,
                   classes: list[str]) -> dict:
     from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
 
-    # MobileNetV2: RGB 224x224 and Keras preprocess_input.
-    mobile_image = cv2.resize(
-        rgb_image, (224, 224), interpolation=cv2.INTER_AREA
-    )
+    # MobileNetV2: match the notebook training pipeline exactly:
+    # TensorFlow bilinear resize to 224x224, then preprocess_input.
+    import tensorflow as tf
+
+    mobile_image = tf.image.resize(
+        tf.convert_to_tensor(rgb_image),
+        (224, 224),
+        method="bilinear",
+        antialias=False,
+    ).numpy()
     mobile_input = preprocess_input(
         mobile_image.astype(np.float32)
     )[None, ...]
@@ -465,31 +472,12 @@ def display_class(value: str) -> str:
     return CLASS_LABELS.get(value, value.replace("_", " ").title())
 
 
-def severity_pill(class_name: str, with_class: bool = False) -> str:
-    """Pil berwarna kelas, berisi tingkat keparahan kelas tersebut."""
-    style = ig.class_style(class_name)
-    label = ig.severity_info(class_name)["label"]
-    text = f"{display_class(class_name)} · {label}" if with_class else label
-    return (
-        f'<span style="background:{style["color"]};color:{style["text"]};'
-        f'border-radius:999px;padding:3px 11px;font-size:0.76rem;'
-        f'font-weight:800">{text}</span>'
-    )
-
-
-def damage_legend_html() -> str:
-    return "".join(
-        f'<div style="display:flex;align-items:center;gap:8px;margin:3px 0">'
-        f'<span style="flex:none;width:13px;height:13px;border-radius:50%;'
-        f'background:{ig.class_color(name)};border:2px solid #fff;'
-        f'box-shadow:0 0 0 1px #9AA7B8;display:inline-block"></span>'
-        f'<span><b>{ig.class_style(name)["name"]} · {display_class(name)}</b>'
-        f' — {ig.severity_info(name)["label"]}</span></div>'
-        for name in ig.CLASS_SEVERITY
-    )
-
-
-def make_map(frame: pd.DataFrame, route_coords=None, visit_order=None):
+def make_map(
+    frame: pd.DataFrame,
+    route_coords=None,
+    class_column: str = "mobile_class",
+    model_label: str = "MobileNetV2",
+):
     if frame.empty:
         center = [-3.99, 122.51]
     else:
@@ -510,95 +498,37 @@ def make_map(frame: pd.DataFrame, route_coords=None, visit_order=None):
             route_coords,
             color="#2878E5",
             weight=5,
-            opacity=0.85,
+            opacity=0.9,
             tooltip="Rute inspeksi A-Star",
         ).add_to(map_object)
 
-    order_index = (
-        {int(record_id): index for index, record_id in enumerate(visit_order)}
-        if visit_order else {}
-    )
-
     for _, row in frame.iterrows():
-        category = str(row["acuan_class"])
-        info = ig.severity_info(category)
-        style = ig.class_style(category)
-        color = style["color"]
-        record_id = int(row["id"])
-        visit_line = ""
-        if record_id in order_index:
-            position = order_index[record_id]
-            visit_line = (
-                "<br>Titik awal" if position == 0
-                else f"<br>Urutan kunjungan: {position}"
-            )
+        category = str(row[class_column])
+        color = CLASS_COLORS.get(category, "#2878E5")
+        safe_filename = html.escape(str(row["filename"]))
         popup_html = f"""
-        <div style="font-family:Arial;min-width:190px">
-            <b>Inspeksi #{record_id}</b><br>
-            {row['filename']}<hr>
-            <span style="background:{color};color:{style['text']};
-                  border-radius:10px;padding:2px 8px;font-weight:700">
-                {display_class(category)} · {info['label']}</span>{visit_line}<hr>
+        <div style="font-family:Arial;min-width:180px">
+            <b>Inspeksi #{int(row['id'])}</b><br>
+            {safe_filename}<hr>
+            <b>Model sumber rute ({html.escape(model_label)}):</b>
+            {display_class(category)}<br>
             MobileNetV2: {display_class(str(row['mobile_class']))}
             ({float(row['mobile_confidence']):.1%})<br>
             HOG-SVM: {display_class(str(row['svm_class']))}
         </div>
         """
-        tooltip = (
-            f"#{record_id} · {display_class(category)} · {info['label']}"
-        )
-        location = [float(row["latitude"]), float(row["longitude"])]
+        folium.CircleMarker(
+            location=[float(row["latitude"]), float(row["longitude"])],
+            radius=9,
+            color="#FFFFFF",
+            weight=2,
+            fill=True,
+            fill_color=color,
+            fill_opacity=0.95,
+            tooltip=f"#{int(row['id'])} · {display_class(category)}",
+            popup=folium.Popup(popup_html, max_width=300),
+        ).add_to(map_object)
 
-        if order_index:
-            position = order_index.get(record_id, 0)
-            badge = "S" if position == 0 else str(position)
-            folium.Marker(
-                location=location,
-                tooltip=tooltip,
-                popup=folium.Popup(popup_html, max_width=280),
-                icon=folium.DivIcon(
-                    icon_size=(30, 30),
-                    icon_anchor=(15, 15),
-                    html=(
-                        f'<div style="width:30px;height:30px;'
-                        f'border-radius:50%;background:{color};'
-                        f'color:{style["text"]};border:3px solid #fff;'
-                        f'box-shadow:0 1px 5px rgba(0,0,0,.5);'
-                        f'font:700 13px Arial;display:flex;'
-                        f'align-items:center;justify-content:center">'
-                        f'{badge}</div>'
-                    ),
-                ),
-            ).add_to(map_object)
-        else:
-            folium.CircleMarker(
-                location=location,
-                radius=9,
-                color="#FFFFFF",
-                weight=2,
-                fill=True,
-                fill_color=color,
-                fill_opacity=0.95,
-                tooltip=tooltip,
-                popup=folium.Popup(popup_html, max_width=280),
-            ).add_to(map_object)
-
-    route_note = (
-        '<div style="margin-top:6px;padding-top:6px;border-top:1px solid #DDE3EC">'
-        'S = titik awal · angka = urutan kunjungan<br>'
-        'Garis biru = rute A-Star</div>'
-        if order_index else ""
-    )
-    legend = (
-        '<div style="position:fixed;bottom:26px;left:12px;z-index:9999;'
-        'background:rgba(255,255,255,0.95);padding:10px 12px;'
-        'border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.25);'
-        'font:12px Arial;color:#1F2D3D;max-width:290px">'
-        '<div style="font-weight:800;margin-bottom:4px">'
-        'Jenis kerusakan · keparahan</div>'
-        f'{damage_legend_html()}{route_note}</div>'
-    )
-    map_object.get_root().html.add_child(folium.Element(legend))
     return map_object
 
 
@@ -652,6 +582,7 @@ with st.sidebar:
             "Peta Kerusakan",
             "Optimasi Rute A-Star",
             "Database Inspeksi",
+            "Etika & SDGs",
             "Informasi Model",
         ],
         label_visibility="visible",
@@ -662,25 +593,12 @@ with st.sidebar:
     st.caption(f"HOG-SVM · {file_status(SVM_MODEL_PATH)}")
     st.caption(f"Jaringan jalan · {file_status(GRAPH_PATH)}")
     st.markdown("---")
-    st.markdown("**MODEL ACUAN PETA & RUTE**")
-    reference_label = st.radio(
-        "Hasil klasifikasi yang dipakai",
-        ["MobileNetV2", "HOG-SVM"],
-        label_visibility="collapsed",
-        key="reference_model",
-    )
-    st.caption(
-        "Menentukan warna titik, bobot keparahan, dan prioritas pada "
-        "rute A-Star."
-    )
-    st.markdown("---")
     st.markdown(
         '<div class="sidebar-sub">Wilayah penelitian<br><b>Kendari, Sulawesi Tenggara</b></div>',
         unsafe_allow_html=True,
     )
 
-reference_key = "svm" if reference_label == "HOG-SVM" else "mobile"
-records_df = ig.add_severity(get_records(), reference_key)
+records_df = get_records()
 
 # ---------------------------------------------------------------------
 # OVERVIEW
@@ -690,9 +608,8 @@ if page == "Overview":
         "AI · COMPUTER VISION · GIS",
         "Road Damage Intelligence",
         "Platform demonstrasi klasifikasi kerusakan permukaan jalan "
-        "menggunakan komparasi MobileNetV2 dan HOG-SVM. Hasil klasifikasi "
-        "menentukan warna titik pada peta dan menjadi bobot pada "
-        "perencanaan rute inspeksi A-Star.",
+        "menggunakan komparasi MobileNetV2 dan HOG-SVM, dilengkapi "
+        "pemetaan lokasi serta perencanaan rute inspeksi A-Star.",
     )
 
     st.markdown(
@@ -732,8 +649,8 @@ if page == "Overview":
                 ("01", "Unggah foto", "Pilih foto jalan dan crop area kerusakan."),
                 ("02", "Jalankan AI", "Bandingkan hasil MobileNetV2 dan HOG-SVM."),
                 ("03", "Simpan lokasi", "Masukkan koordinat GPS hasil survei."),
-                ("04", "Lihat peta", "Setiap jenis kerusakan punya warna sendiri pada peta."),
-                ("05", "Optimasi rute", "A-Star memakai keparahan hasil ML sebagai bobot dan prioritas."),
+                ("04", "Lihat peta", "Tampilkan titik inspeksi pada peta."),
+                ("05", "Optimasi rute", "Susun rute kunjungan menggunakan A-Star."),
             ]
             for number, title, description in steps:
                 st.markdown(
@@ -767,9 +684,6 @@ if page == "Overview":
                                      background:{color};display:inline-block"></span>
                         <span style="font-weight:700;color:#29415F">
                             {display_class(class_name)}
-                        </span>
-                        <span style="margin-left:auto">
-                            {severity_pill(class_name)}
                         </span>
                     </div>
                     """,
@@ -855,15 +769,16 @@ elif page == "AI Detection":
 
     st.markdown("#### 1. Pilih area kerusakan")
     st.caption(
-        "Sesuaikan kotak crop agar mencakup area kerusakan. "
-        "Model akan menganalisis area yang dipilih."
+        "Pilih crop berbentuk persegi yang mencakup area kerusakan dan "
+        "sedikit area di sekitarnya. Saat pelatihan, citra dibuat melalui "
+        "adaptive cropping persegi dengan konteks tambahan."
     )
     crop_image = st_cropper(
         original_image,
         realtime_update=True,
         box_color="#2878E5",
         return_type="image",
-        aspect_ratio=None,
+        aspect_ratio=(1, 1),
     )
 
     image_col, crop_col = st.columns(2, gap="large")
@@ -1000,25 +915,6 @@ elif page == "AI Detection":
                 "Perbedaan ini perlu ditinjau dalam evaluasi penelitian."
             )
 
-        severity_cols = st.columns(2, gap="large")
-        for column, (model_name, class_key) in zip(
-            severity_cols,
-            (("MobileNetV2", "mobile_class"), ("HOG-SVM", "svm_class")),
-        ):
-            with column:
-                with st.container(border=True):
-                    st.markdown(f"**Tingkat keparahan · {model_name}**")
-                    st.markdown(
-                        severity_pill(result[class_key], with_class=True),
-                        unsafe_allow_html=True,
-                    )
-        st.caption(
-            "Kelas menentukan warna titik pada peta, sedangkan tingkat "
-            "keparahan menentukan bobot prioritas dan penalti ruas pada rute "
-            "A-Star. Model acuan yang "
-            f"sedang dipakai: **{reference_label}** (ubah di sidebar)."
-        )
-
         chart_left, chart_right = st.columns(2, gap="large")
 
         prob_frame = pd.DataFrame(
@@ -1077,8 +973,7 @@ elif page == "AI Detection":
             )
             st.success(
                 f"Hasil inspeksi berhasil disimpan dengan ID #{record_id}. "
-                "Buka menu Peta Kerusakan untuk melihat titiknya, atau "
-                "Optimasi Rute A-Star untuk memasukkannya ke rute inspeksi."
+                "Buka menu Peta Kerusakan untuk melihat lokasinya."
             )
 
 
@@ -1099,31 +994,25 @@ elif page == "Peta Kerusakan":
             "koordinat GPS melalui menu AI Detection."
         )
     else:
-        class_options = [
-            name for name in ig.CLASS_SEVERITY
-            if name in set(records_df["acuan_class"])
-        ] + sorted(
-            set(records_df["acuan_class"]) - set(ig.CLASS_SEVERITY)
-        )
+        class_options = sorted(records_df["mobile_class"].dropna().unique())
         selected_classes = st.multiselect(
-            "Filter jenis kerusakan",
+            "Filter kelas kerusakan",
             options=class_options,
             default=class_options,
-            format_func=lambda name: (
-                f"{ig.class_style(name)['name']} · {display_class(name)}"
-            ),
+            format_func=display_class,
         )
         map_df = records_df[
-            records_df["acuan_class"].isin(selected_classes)
+            records_df["mobile_class"].isin(selected_classes)
         ].copy()
 
-        metric_cols = st.columns(len(ig.CLASS_SEVERITY) + 1)
-        metric_cols[0].metric("Titik ditampilkan", len(map_df))
-        for column, name in zip(metric_cols[1:], ig.CLASS_SEVERITY):
-            column.metric(
-                f"{ig.class_style(name)['name']} · {display_class(name)}",
-                int((map_df["acuan_class"] == name).sum()),
-            )
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Titik ditampilkan", len(map_df))
+        m2.metric("Jumlah kelas", map_df["mobile_class"].nunique())
+        m3.metric(
+            "Rata-rata skor output",
+            f"{map_df['mobile_confidence'].mean():.1%}"
+            if not map_df.empty else "—",
+        )
 
         if map_df.empty:
             st.warning("Tidak ada data untuk filter yang dipilih.")
@@ -1136,9 +1025,7 @@ elif page == "Peta Kerusakan":
                     key="damage_map",
                 )
             st.caption(
-                f"Warna titik mengikuti hasil **{reference_label}**: "
-                "merah untuk lubang, kuning untuk retak kulit buaya, hijau "
-                "untuk retak memanjang, ungu untuk retak melintang. "
+                "Setiap titik menunjukkan koordinat yang dimasukkan pengguna. "
                 "Ketepatan peta bergantung pada ketepatan GPS lapangan."
             )
 
@@ -1151,8 +1038,7 @@ elif page == "Optimasi Rute A-Star":
         "ROUTE PLANNING",
         "Optimasi rute inspeksi",
         "Hitung lintasan antartitik inspeksi pada jaringan jalan Kendari "
-        "menggunakan algoritma A-Star yang memakai keparahan hasil "
-        "klasifikasi sebagai bobot dan prioritas.",
+        "menggunakan algoritma A-Star.",
     )
 
     if records_df.empty:
@@ -1193,294 +1079,290 @@ elif page == "Optimasi Rute A-Star":
         st.error(f"Jaringan jalan gagal dimuat: {error}")
         st.stop()
 
-    severity_options = list(ig.SEVERITY.keys())
-    label_of = {
-        int(row.id): (
-            f"#{int(row.id)} · {row.filename} · "
-            f"{display_class(row.acuan_class)} · {row.severity_label}"
+    # The road graph only covers the mapped Kendari area. Keep records
+    # outside its geographic extent out of routing rather than snapping
+    # distant coordinates to an unrelated road node.
+    graph_lats = np.fromiter(
+        (float(data["y"]) for _, data in graph.nodes(data=True)),
+        dtype=float,
+    )
+    graph_lons = np.fromiter(
+        (float(data["x"]) for _, data in graph.nodes(data=True)),
+        dtype=float,
+    )
+    bounds_margin = 0.002
+    min_lat, max_lat = float(graph_lats.min()), float(graph_lats.max())
+    min_lon, max_lon = float(graph_lons.min()), float(graph_lons.max())
+
+    in_graph_mask = (
+        records_df["latitude"].between(min_lat - bounds_margin, max_lat + bounds_margin)
+        & records_df["longitude"].between(min_lon - bounds_margin, max_lon + bounds_margin)
+    )
+    route_records_df = records_df.loc[in_graph_mask].copy()
+    excluded_count = int((~in_graph_mask).sum())
+
+    st.caption(
+        "Cakupan jaringan jalan: Kendari, Sulawesi Tenggara. "
+        "Titik di luar cakupan tidak digunakan dalam perhitungan rute."
+    )
+    if excluded_count:
+        st.warning(
+            f"{excluded_count} catatan inspeksi berada di luar cakupan "
+            "jaringan jalan Kendari dan dikecualikan dari pilihan rute."
         )
-        for row in records_df.itertuples()
+    if len(route_records_df) < 2:
+        st.info(
+            "Diperlukan minimal dua catatan inspeksi dengan koordinat "
+            "di dalam cakupan jaringan jalan Kendari."
+        )
+        st.stop()
+
+    st.markdown("#### Pilih sumber hasil klasifikasi")
+    route_model = st.radio(
+        "Kelas prediksi yang digunakan untuk memilih titik tujuan",
+        ["MobileNetV2", "HOG-SVM"],
+        horizontal=True,
+    )
+    route_class_column = (
+        "mobile_class" if route_model == "MobileNetV2" else "svm_class"
+    )
+    class_options = sorted(
+        route_records_df[route_class_column].dropna().unique().tolist()
+    )
+    selected_route_classes = st.multiselect(
+        "Filter kelas kerusakan yang akan diinspeksi",
+        options=class_options,
+        default=class_options,
+        format_func=display_class,
+        help=(
+            "Filter ini menggunakan label prediksi dari model yang dipilih. "
+            "Filter kelas bukan penilaian tingkat keparahan kerusakan."
+        ),
+    )
+    candidate_records_df = route_records_df[
+        route_records_df[route_class_column].isin(selected_route_classes)
+    ].copy()
+
+    options = {
+        (
+            f"#{int(row.id)} · {row.filename} · "
+            f"{display_class(row[route_class_column])}"
+        ): int(row.id)
+        for _, row in route_records_df.iterrows()
     }
 
-    st.markdown(
-        f"""
-        <div class="soft-card" style="margin-bottom:18px">
-            <div class="soft-card-title">BAGAIMANA ML DAN A-STAR BEKERJA BERSAMA</div>
-            <div style="color:#40536D;font-size:0.9rem;line-height:1.65">
-                <b>1.</b> Model <b>{reference_label}</b> mengklasifikasikan setiap titik,
-                lalu kelasnya diubah menjadi tingkat keparahan.<br>
-                <b>2.</b> Setiap titik rusak dipetakan ke ruas jalan terdekat pada graf.
-                Biaya ruas itu dikali <code>1 + k × bobot keparahan</code>, sehingga
-                A-Star cenderung menghindari lubang dan retak parah yang bukan tujuan.<br>
-                <b>3.</b> Urutan kunjungan bisa memprioritaskan kerusakan yang lebih berat.
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
     st.markdown("#### Tentukan titik perjalanan")
-    start_id = st.selectbox(
-        "Titik awal",
-        list(label_of.keys()),
-        format_func=lambda record_id: label_of[record_id],
-    )
-    level_filter = st.multiselect(
-        "Tingkat keparahan yang dikunjungi",
-        options=severity_options,
-        default=severity_options,
-        format_func=lambda key: (
-            f"{ig.SEVERITY[key]['label']} · {ig.SEVERITY[key]['short']}"
-        ),
-        help="Titik tujuan otomatis terisi sesuai tingkat keparahan terpilih.",
-    )
-    candidate_ids = [
-        int(value) for value in records_df[
-            records_df["severity"].isin(level_filter)
-            & (records_df["id"] != start_id)
-        ]["id"]
+    start_label = st.selectbox("Titik awal", list(options.keys()))
+    start_record_id = options[start_label]
+    candidate_ids = set(candidate_records_df["id"].astype(int).tolist())
+    destination_labels = [
+        label for label, record_id in options.items()
+        if record_id != start_record_id and record_id in candidate_ids
     ]
-    target_ids = st.multiselect(
-        "Titik inspeksi yang akan dikunjungi",
-        options=candidate_ids,
-        default=candidate_ids,
-        format_func=lambda record_id: label_of[record_id],
-        key=f"targets_{start_id}_{hash(tuple(candidate_ids))}",
+    selected_labels = st.multiselect(
+        "Titik inspeksi tujuan",
+        destination_labels,
+        help=(
+            "Daftar tujuan mengikuti kelas prediksi yang dipilih di atas. "
+            "A-Star menghitung lintasan pada jaringan jalan untuk titik-titik ini."
+        ),
+    )
+    if not selected_route_classes:
+        st.info("Pilih minimal satu kelas prediksi untuk menampilkan titik tujuan.")
+    elif not destination_labels:
+        st.info(
+            "Belum ada titik tujuan yang cocok dengan filter kelas. "
+            "Simpan hasil klasifikasi tambahan atau ubah filter."
+        )
+    speed_kmh = st.number_input(
+        "Kecepatan asumsi kendaraan (km/jam)",
+        min_value=5.0,
+        max_value=100.0,
+        value=30.0,
+        step=5.0,
     )
 
-    option_left, option_right = st.columns(2, gap="large")
-    with option_left:
-        order_label = st.radio(
-            "Strategi urutan kunjungan",
-            [
-                "Prioritas keparahan (ML + A-Star)",
-                "Terdekat (jarak saja)",
-            ],
-            help=(
-                "Prioritas keparahan memilih titik dengan biaya A-Star "
-                "dibagi bobot keparahan terkecil, sehingga lubang lebih "
-                "cepat dikunjungi daripada retak ringan pada jarak serupa."
-            ),
-        )
-        speed_kmh = st.number_input(
-            "Kecepatan asumsi kendaraan (km/jam)",
-            min_value=5.0,
-            max_value=100.0,
-            value=30.0,
-            step=5.0,
-        )
-    with option_right:
-        penalty_factor = st.slider(
-            "Penalti ruas rusak (k)",
-            min_value=0.0,
-            max_value=3.0,
-            value=1.0,
-            step=0.25,
-            help=(
-                "0 = A-Star murni berdasarkan jarak. Makin besar k, makin "
-                "kuat rute menghindari ruas yang memuat kerusakan. Biaya "
-                "ruas = panjang × (1 + k × bobot). Bobot: lubang 3, "
-                "retak kulit buaya 2, retak memanjang/melintang 1."
-            ),
-        )
-        st.caption(
-            "Contoh pada k = 1: ruas berlubang berbiaya 4×, ruas retak "
-            "parah 3×, ruas retak ringan 2× dari panjang aslinya."
-        )
+    selected_destination_ids = [options[label] for label in selected_labels]
+    current_route_signature = {
+        "start_id": int(start_record_id),
+        "destination_ids": tuple(sorted(int(x) for x in selected_destination_ids)),
+        "model_source": route_model,
+        "target_classes": tuple(sorted(selected_route_classes)),
+        "speed_kmh": float(speed_kmh),
+    }
 
     if st.button(
         "Hitung rute A-Star",
         type="primary",
         use_container_width=True,
     ):
-        if not target_ids:
+        if not selected_labels:
             st.warning("Pilih minimal satu titik inspeksi tujuan.")
-        else:
-            order_mode = (
-                ig.ORDER_PRIORITY
-                if order_label.startswith("Prioritas")
-                else ig.ORDER_NEAREST
+            st.stop()
+
+        start_row = route_records_df[
+            route_records_df["id"] == start_record_id
+        ].iloc[0]
+        remaining_rows = [
+            candidate_records_df[
+                candidate_records_df["id"] == record_id
+            ].iloc[0]
+            for record_id in selected_destination_ids
+        ]
+
+        try:
+            current_node = ox.distance.nearest_nodes(
+                graph,
+                X=float(start_row["longitude"]),
+                Y=float(start_row["latitude"]),
             )
-            try:
-                with st.spinner("A-Star sedang menghitung rute..."):
-                    aware = ig.plan_route(
-                        graph, records_df, start_id, target_ids,
-                        order_mode, penalty_factor,
-                    )
-                    baseline = (
-                        ig.plan_route(
-                            graph, records_df, start_id, target_ids,
-                            order_mode, 0.0,
-                        )
-                        if penalty_factor > 0 else aware
-                    )
-                st.session_state["astar_result"] = {
-                    "route": aware,
-                    "baseline": baseline,
-                    "speed": speed_kmh,
-                    "penalty": float(penalty_factor),
-                    "order_label": order_label,
-                    "reference": reference_label,
-                    "records": records_df[
-                        records_df["id"].isin(aware["order"])
-                    ].copy(),
-                }
-            except nx.NetworkXNoPath:
-                st.error(
-                    "Tidak ditemukan jalur yang menghubungkan salah satu "
-                    "pasangan titik. Periksa jaringan jalan dan koordinat."
+
+            all_nodes = []
+            total_distance = 0.0
+            visit_order = [int(start_row["id"])]
+            leg_rows = []
+
+            def astar_leg(origin, destination):
+                path = nx.astar_path(
+                    graph,
+                    origin,
+                    destination,
+                    heuristic=lambda a, b: ox.distance.great_circle(
+                        graph.nodes[a]["y"],
+                        graph.nodes[a]["x"],
+                        graph.nodes[b]["y"],
+                        graph.nodes[b]["x"],
+                    ),
+                    weight="length",
                 )
-            except Exception as error:
-                st.error(f"Perhitungan rute gagal: {error}")
+                distance = 0.0
+                for node_a, node_b in zip(path[:-1], path[1:]):
+                    edge_data = graph.get_edge_data(node_a, node_b)
+                    distance += min(
+                        float(edge["length"])
+                        for edge in edge_data.values()
+                    )
+                return path, distance
+
+            while remaining_rows:
+                candidates = []
+                for row in remaining_rows:
+                    target_node = ox.distance.nearest_nodes(
+                        graph,
+                        X=float(row["longitude"]),
+                        Y=float(row["latitude"]),
+                    )
+                    path, distance = astar_leg(
+                        current_node, target_node
+                    )
+                    candidates.append(
+                        (distance, row, target_node, path)
+                    )
+
+                distance, chosen_row, target_node, path = min(
+                    candidates, key=lambda item: item[0]
+                )
+                all_nodes.extend(
+                    path if not all_nodes else path[1:]
+                )
+                total_distance += distance
+                leg_rows.append(
+                    {
+                        "Dari ID": visit_order[-1],
+                        "Ke ID": int(chosen_row["id"]),
+                        "Jarak (km)": distance / 1000.0,
+                    }
+                )
+                visit_order.append(int(chosen_row["id"]))
+                current_node = target_node
+                remaining_rows = [
+                    row for row in remaining_rows
+                    if int(row["id"]) != int(chosen_row["id"])
+                ]
+
+            route_coordinates = [
+                (graph.nodes[node]["y"], graph.nodes[node]["x"])
+                for node in all_nodes
+            ]
+            visited_df = records_df[
+                records_df["id"].isin(visit_order)
+            ].copy()
+
+            st.session_state["astar_result"] = {
+                "distance": total_distance,
+                "speed": speed_kmh,
+                "order": visit_order,
+                "legs": leg_rows,
+                "coords": route_coordinates,
+                "records": visited_df,
+                "nodes": len(all_nodes),
+                "model_source": route_model,
+                "class_column": route_class_column,
+                "target_classes": list(selected_route_classes),
+                "signature": current_route_signature,
+            }
+
+        except nx.NetworkXNoPath:
+            st.error(
+                "Tidak ditemukan jalur yang menghubungkan salah satu "
+                "pasangan titik. Periksa jaringan jalan dan koordinat."
+            )
+        except Exception as error:
+            st.error(f"Perhitungan rute gagal: {error}")
 
     if "astar_result" in st.session_state:
-        saved = st.session_state["astar_result"]
-        route = saved["route"]
-        baseline = saved["baseline"]
-        compare = saved["penalty"] > 0
-
-        distance_km = route["distance_m"] / 1000.0
-        estimated_minutes = distance_km / saved["speed"] * 60.0
-        severity_of_id = dict(
-            zip(saved["records"]["id"].astype(int),
-                saved["records"]["acuan_class"])
-        )
-
-        st.markdown("---")
-        section_heading(
-            "HASIL RUTE",
-            "Rute inspeksi berbobot keparahan",
-            f"Model acuan: {saved['reference']} · {saved['order_label']} "
-            f"· k = {saved['penalty']:.2f}",
-        )
-
-        r1, r2, r3, r4 = st.columns(4)
-        r1.metric(
-            "Total jarak",
-            f"{distance_km:.3f} km",
-            delta=(
-                f"{(route['distance_m'] - baseline['distance_m']) / 1000:+.3f}"
-                " km vs tanpa penalti" if compare else None
-            ),
-            delta_color="off",
-        )
-        r2.metric("Estimasi waktu", f"{estimated_minutes:.1f} menit")
-        r3.metric(
-            "Titik rusak terlewati",
-            len(route["damaged_ids"]),
-            delta=(
-                f"{len(route['damaged_ids']) - len(baseline['damaged_ids']):+d}"
-                " vs tanpa penalti" if compare else None
-            ),
-            delta_color="inverse",
-            help=(
-                "Jumlah titik kerusakan lain (bukan titik asal/tujuan "
-                "ruas tersebut) yang berada di ruas jalan yang dilalui rute."
-            ),
-        )
-        r4.metric("Node jaringan", f"{route['nodes']:,}")
-
-        st.markdown("#### Urutan kunjungan")
-        chips = []
-        for position, record_id in enumerate(route["order"]):
-            info = ig.class_style(severity_of_id[record_id])
-            tag = "S" if position == 0 else str(position)
-            chips.append(
-                f'<span style="display:inline-block;margin:3px 0;'
-                f'background:{info["color"]};color:{info["text"]};'
-                f'border-radius:999px;padding:4px 12px;font-weight:800;'
-                f'font-size:0.82rem">{tag} · #{record_id}</span>'
+        route_result = st.session_state["astar_result"]
+        if route_result.get("signature") != current_route_signature:
+            st.info(
+                "Pengaturan rute berubah sejak perhitungan terakhir. "
+                "Klik **Hitung rute A-Star** untuk memperbarui hasil."
             )
-        st.markdown(
-            ' <span style="color:#8292A8">→</span> '.join(chips),
-            unsafe_allow_html=True,
-        )
+        else:
+            distance_km = route_result["distance"] / 1000.0
+            estimated_minutes = (
+                distance_km / route_result["speed"] * 60.0
+            )
+            r1, r2, r3 = st.columns(3)
+            r1.metric("Total jarak", f"{distance_km:.3f} km")
+            r2.metric("Estimasi waktu", f"{estimated_minutes:.1f} menit")
+            r3.metric("Node jaringan", f"{route_result['nodes']:,}")
 
-        leg_frame = pd.DataFrame([
-            {
-                "Dari ID": leg["dari"],
-                "Ke ID": leg["ke"],
-                "Tingkat keparahan tujuan": ig.severity_info(
-                    severity_of_id[leg["ke"]]
-                )["label"],
-                "Jarak (km)": leg["jarak_m"] / 1000.0,
-                "Biaya A-Star (km)": leg["biaya_m"] / 1000.0,
-                "Titik rusak terlewati": (
-                    ", ".join(f"#{i}" for i in leg["ruas_rusak"]) or "—"
-                ),
-            }
-            for leg in route["legs"]
-        ])
-        st.dataframe(
-            leg_frame,
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "Jarak (km)": st.column_config.NumberColumn(format="%.3f"),
-                "Biaya A-Star (km)": st.column_config.NumberColumn(
-                    format="%.3f"
-                ),
-            },
-        )
-
-        if compare:
-            with st.expander("Bandingkan dengan A-Star tanpa penalti keparahan"):
-                comparison = pd.DataFrame([
-                    {
-                        "Skenario": "A-Star jarak saja (k = 0)",
-                        "Jarak (km)": baseline["distance_m"] / 1000.0,
-                        "Titik rusak terlewati": len(baseline["damaged_ids"]),
-                        "Urutan": " → ".join(
-                            f"#{i}" for i in baseline["order"]
-                        ),
-                    },
-                    {
-                        "Skenario": f"A-Star + ML (k = {saved['penalty']:.2f})",
-                        "Jarak (km)": route["distance_m"] / 1000.0,
-                        "Titik rusak terlewati": len(route["damaged_ids"]),
-                        "Urutan": " → ".join(f"#{i}" for i in route["order"]),
-                    },
-                ])
-                st.dataframe(
-                    comparison,
-                    use_container_width=True,
-                    hide_index=True,
-                    column_config={
-                        "Jarak (km)": st.column_config.NumberColumn(
-                            format="%.3f"
-                        ),
-                    },
-                )
-                st.caption(
-                    "Rute berbobot dapat sedikit lebih panjang karena "
-                    "memutar untuk menghindari ruas yang memuat kerusakan. "
-                    "Jika tidak ada jalur alternatif, rute tetap melewati "
-                    "ruas tersebut."
-                )
-
-        with st.container(border=True):
-            st_folium(
-                make_map(
-                    saved["records"],
-                    route["coords"],
-                    visit_order=route["order"],
-                ),
+            st.markdown("#### Hasil integrasi klasifikasi dan A-Star")
+            st.write(
+                f"Sumber kelas prediksi: **{route_result['model_source']}**"
+            )
+            st.write(
+                "Kelas tujuan: "
+                + ", ".join(display_class(c) for c in route_result["target_classes"])
+            )
+            st.markdown("#### Urutan kunjungan")
+            st.write(
+                " → ".join(f"#{item}" for item in route_result["order"])
+            )
+            st.dataframe(
+                pd.DataFrame(route_result["legs"]),
                 use_container_width=True,
-                height=590,
-                key="astar_route_map",
+                hide_index=True,
             )
-        st.caption(
-            "Catatan metodologis: urutan kunjungan multi-titik memakai "
-            "pemilihan greedy (titik terdekat atau berprioritas) dengan "
-            "setiap ruas dihitung melalui A-Star, sehingga bukan jaminan "
-            "optimum global TSP. Bobot ruas selalu lebih besar atau sama "
-            "dengan panjang aslinya, sehingga heuristik jarak garis lurus "
-            "tetap admissible dan setiap ruas optimal terhadap biaya "
-            "terbobot. Penalti hanya memakai ruas jalan terdekat dari "
-            "koordinat GPS; ruas yang berjauhan dari koordinat tidak "
-            "terdeteksi. Estimasi waktu memakai kecepatan asumsi, bukan "
-            "lalu lintas real-time."
-        )
+            with st.container(border=True):
+                st_folium(
+                    make_map(
+                        route_result["records"],
+                        route_result["coords"],
+                        class_column=route_result["class_column"],
+                        model_label=route_result["model_source"],
+                    ),
+                    use_container_width=True,
+                    height=590,
+                    key="astar_route_map",
+                )
+            st.caption(
+                "Catatan metodologis: urutan kunjungan multi-titik menggunakan "
+                "nearest-neighbor greedy dengan setiap ruas dihitung melalui "
+                "A-Star. Metode ini bukan jaminan optimum global TSP. "
+                "Estimasi waktu menggunakan kecepatan asumsi, bukan lalu lintas "
+                "real-time."
+            )
 
 
 # ---------------------------------------------------------------------
@@ -1508,9 +1390,7 @@ elif page == "Database Inspeksi":
         )
         filtered_df = records_df[
             records_df["mobile_class"].isin(selected)
-        ].drop(columns=["acuan_class", "severity", "severity_weight"]).rename(
-            columns={"severity_label": "tingkat_keparahan"}
-        )
+        ].copy()
 
         st.metric("Jumlah catatan", len(filtered_df))
         display_df = filtered_df.copy()
@@ -1536,6 +1416,111 @@ elif page == "Database Inspeksi":
             mime="text/csv",
             use_container_width=True,
         )
+
+
+# ---------------------------------------------------------------------
+# ETHICS AND SUSTAINABILITY
+# ---------------------------------------------------------------------
+elif page == "Etika & SDGs":
+    hero(
+        "RESPONSIBLE AI",
+        "Etika dan keberlanjutan",
+        "Batas penggunaan, risiko, dan mitigasi sistem klasifikasi "
+        "kerusakan jalan serta kontribusinya terhadap SDGs.",
+    )
+
+    ethics_left, ethics_right = st.columns(2, gap="large")
+    with ethics_left:
+        with st.container(border=True):
+            st.markdown("### 1. Potensi bias data")
+            st.write(
+                "Dataset pelatihan belum tentu mewakili seluruh jenis "
+                "perkerasan, pencahayaan, cuaca, kualitas kamera, dan "
+                "kondisi jalan di semua wilayah Sulawesi Tenggara."
+            )
+            st.markdown("**Mitigasi**")
+            st.write(
+                "Uji model menggunakan foto jalan lokal dari kondisi "
+                "yang beragam, catat sumber dan kondisi pengambilan gambar, "
+                "serta laporkan performa per kelas."
+            )
+
+        with st.container(border=True):
+            st.markdown("### 2. Privasi dan lokasi")
+            st.write(
+                "Foto lapangan dapat memuat wajah, pelat kendaraan, atau "
+                "lokasi yang sensitif. Koordinat GPS juga dapat mengungkap "
+                "lokasi inspeksi secara rinci."
+            )
+            st.markdown("**Mitigasi**")
+            st.write(
+                "Ambil gambar seperlunya, samarkan wajah dan pelat kendaraan "
+                "sebelum publikasi, batasi akses data, dan hindari menyertakan "
+                "informasi pribadi pada catatan."
+            )
+
+    with ethics_right:
+        with st.container(border=True):
+            st.markdown("### 3. Risiko salah prediksi")
+            st.write(
+                "False positive maupun false negative dapat menyebabkan "
+                "kerusakan terlewat atau inspeksi diarahkan ke lokasi yang "
+                "kurang tepat."
+            )
+            st.markdown("**Mitigasi**")
+            st.write(
+                "Gunakan prediksi sebagai alat bantu penyaringan, bukan "
+                "keputusan teknis akhir. Petugas tetap perlu memverifikasi "
+                "kondisi jalan secara langsung sebelum menentukan tindakan."
+            )
+
+        with st.container(border=True):
+            st.markdown("### 4. Transparansi penggunaan")
+            st.write(
+                "Sistem membandingkan MobileNetV2 dan HOG-SVM. Skor softmax "
+                "MobileNetV2 dan decision score LinearSVC memiliki makna "
+                "berbeda sehingga tidak boleh dibandingkan langsung."
+            )
+            st.write(
+                "Rute A-Star bergantung pada koordinat yang dimasukkan "
+                "pengguna dan jaringan jalan Kendari yang tersedia. "
+                "Estimasi waktu memakai kecepatan asumsi, bukan lalu lintas "
+                "real-time."
+            )
+
+    st.markdown("---")
+    section_heading(
+        "SUSTAINABLE DEVELOPMENT GOALS",
+        "Keterkaitan dengan SDGs",
+        "Kontribusi potensial sistem terhadap infrastruktur dan keselamatan "
+        "lingkungan perkotaan.",
+    )
+    sdg_left, sdg_right = st.columns(2, gap="large")
+    with sdg_left:
+        with st.container(border=True):
+            st.markdown("### SDG 9 — Industry, Innovation and Infrastructure")
+            st.write(
+                "Mendukung pemantauan kondisi infrastruktur jalan melalui "
+                "penerapan klasifikasi citra dan perencanaan rute inspeksi "
+                "berbasis teknologi."
+            )
+    with sdg_right:
+        with st.container(border=True):
+            st.markdown("### SDG 11 — Sustainable Cities and Communities")
+            st.write(
+                "Mendukung identifikasi lokasi kerusakan jalan agar "
+                "pemeriksaan infrastruktur dapat direncanakan secara lebih "
+                "terarah untuk membantu mewujudkan lingkungan perkotaan "
+                "yang aman dan berkelanjutan."
+            )
+
+    st.info(
+        "Privasi aplikasi: database menyimpan nama file, koordinat, hasil "
+        "prediksi, skor output MobileNetV2, dan catatan inspeksi. File foto "
+        "yang diunggah tidak disimpan sebagai berkas oleh fungsi database "
+        "aplikasi ini. Tetap hindari mengunggah foto yang memuat informasi "
+        "pribadi atau sensitif."
+    )
 
 
 # ---------------------------------------------------------------------
@@ -1606,45 +1591,35 @@ elif page == "Informasi Model":
                             {CLASS_DESCRIPTIONS[class_name]}
                         </div>
                     </div>
-                    <div style="margin-left:auto">{severity_pill(class_name)}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
-    section_heading(
-        "INTEGRASI ML DAN A-STAR",
-        "Dari kelas kerusakan menjadi keputusan rute",
-        "Hasil klasifikasi tidak berhenti sebagai label: ia dipakai oleh "
-        "peta dan algoritma pencarian rute.",
-    )
-    with st.container(border=True):
-        st.markdown(
-            """
-            | Keluaran ML | Dipakai oleh | Efek |
-            |---|---|---|
-            | Kelas hasil klasifikasi | Peta | Warna titik: merah, kuning, hijau, ungu (satu warna per kelas) |
-            | Kelas → bobot keparahan (3 / 2 / 1) | Graf A-Star | Biaya ruas = panjang × (1 + k × bobot) |
-            | Bobot keparahan | Urutan kunjungan | Kerusakan berat diprioritaskan |
-            | Model acuan (sidebar) | Seluruh pipeline | Rute dapat dibandingkan antara MobileNetV2 dan HOG-SVM |
-            """
+    cv_config = config.get("cross_validation", {})
+    if cv_config.get("status") == "completed":
+        st.success(
+            f"Metadata validasi silang tersedia: "
+            f"{cv_config.get('method', 'Cross-validation')} · "
+            f"{cv_config.get('n_splits', '—')} fold."
         )
-        st.markdown(damage_legend_html(), unsafe_allow_html=True)
-        st.caption(
-            "Pemetaan kelas ke tingkat keparahan didefinisikan pada "
-            "`integrasi.py` (CLASS_SEVERITY) dan dapat disesuaikan dengan "
-            "kriteria penelitian."
+    else:
+        st.warning(
+            "Artefak model yang disertakan dalam paket dashboard ini "
+            "dibuat sebelum eksperimen cross-validation dijalankan. "
+            "Jalankan notebook revisi, evaluasi test set, lalu ganti "
+            "kedua file model dan experiment_config.json dengan artefak "
+            "hasil eksperimen terbaru sebelum menyatakan aplikasi "
+            "menggunakan model final hasil cross-validation."
         )
 
     if config:
         with st.expander("Lihat konfigurasi eksperimen"):
             st.json(config)
 
-    st.warning(
-        "Validasi preprocessing aplikasi terhadap notebook training tetap "
-        "diperlukan sebelum hasil inferensi digunakan sebagai hasil akhir "
-        "penelitian. Pastikan versi scikit-learn sesuai dengan versi saat "
-        "artefak HOG-SVM dibuat."
+    st.caption(
+        "Pastikan versi scikit-learn saat menjalankan aplikasi sama dengan "
+        "versi yang digunakan untuk menyimpan artefak HOG-SVM."
     )
 
 # ---------------------------------------------------------------------

@@ -1,0 +1,26 @@
+ROAD DAMAGE INTELLIGENCE — PERUBAHAN PAKET
+
+1. Preprocessing MobileNetV2 pada aplikasi disamakan dengan notebook:
+   TensorFlow bilinear resize 224x224 lalu preprocess_input.
+2. Area crop inferensi dikunci ke rasio persegi untuk mendekati adaptive crop
+   yang digunakan saat pelatihan.
+3. Halaman A-Star sekarang memungkinkan pemilihan sumber kelas prediksi
+   (MobileNetV2 atau HOG-SVM) dan memfilter kandidat tujuan berdasarkan
+   kelas model yang dipilih.
+4. Titik GPS di luar cakupan jaringan jalan Kendari dikeluarkan dari pilihan
+   rute agar tidak dipetakan ke node jalan yang tidak relevan.
+5. Peta rute memberi warna dan label sesuai model yang dipilih.
+6. Hasil rute lama tidak ditampilkan sebagai hasil terbaru setelah kontrol
+   rute diubah.
+7. Ditambahkan halaman Etika & SDGs.
+8. Nama file di popup peta di-escape untuk mengurangi risiko HTML injection.
+9. Halaman Informasi Model menampilkan status cross-validation dari
+   experiment_config.json.
+
+Catatan:
+- Model dalam ZIP ini belum merupakan artefak hasil eksperimen CV terbaru.
+  Jalankan notebook revisi sampai selesai dan ganti file model serta
+  experiment_config.json sebelum pelaporan akhir.
+- Pemeriksaan sintaks dan kompatibilitas dimensi fitur HOG-SVM lulus.
+  Aplikasi belum dijalankan end-to-end karena environment pemeriksaan ini
+  tidak memasang Streamlit, TensorFlow, dan OSMnx.

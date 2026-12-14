@@ -11,5 +11,17 @@
   "crop_context_scale": 1.35,
   "split_unit": "source_image_before_cropping",
   "compute_mode": "CPU-only",
-  "seed": 42
+  "seed": 42,
+  "cross_validation": {
+    "method": "StratifiedGroupKFold",
+    "n_splits": 5,
+    "group_key": "source_group",
+    "development_splits": [
+      "train",
+      "valid"
+    ],
+    "test_split": "test",
+    "status": "pending_notebook_execution",
+    "note": "Artefak model dalam paket ini berasal dari pelatihan sebelum cross-validation. Jalankan notebook revisi dan ganti artefak model serta konfigurasi setelah eksperimen selesai."
+  }
 }
