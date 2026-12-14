@@ -1,3 +1,3 @@
 model,accuracy,precision_weighted,recall_weighted,f1_weighted,f1_macro,training_seconds,inference_seconds,size_mb
-MobileNetV2,0.7766,0.7774,0.7766,0.776,0.7502,1932.96,81.922,9.24
-HOG-SVM (LinearSVC),0.6882,0.6867,0.6882,0.6873,0.6387,101.73,0.097,0.43
+MobileNetV2,0.7503,0.7561,0.7503,0.7482,0.7217,1932.96,66.8907,9.23
+HOG-SVM (LinearSVC),0.6882,0.6867,0.6882,0.6873,0.6387,101.73,0.2314,0.43

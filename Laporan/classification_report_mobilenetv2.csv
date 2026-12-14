@@ -1,5 +1,5 @@
 kelas,precision,recall,f1,support
-alligator cracking,0.6061,0.6478,0.6263,335
-lateral cracking,0.7967,0.7374,0.7659,457
-longitudinal cracking,0.7851,0.7284,0.7557,707
-pothole,0.8254,0.8822,0.8528,900
+alligator cracking,0.5752,0.6507,0.6106,335
+lateral cracking,0.7140,0.7374,0.7255,457
+longitudinal cracking,0.8158,0.6266,0.7088,707
+pothole,0.7980,0.8911,0.8420,900
